@@ -316,8 +316,10 @@ const IMG = {"moist": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA
 
 /* ═════════════════════════════════════════════ */
 
-/* ▼ 공유될 URL — 도메인 연결 후 본인 도메인으로. (.vercel.app으로 접속한 사람도 캐노니컬로 공유됨) */
-const SHARE_URL = 'https://tier.kyurl.com';
+/* ▼ 공유 메시지 — 도메인 연결 후 본인 도메인으로. */
+const SHARE_URL   = 'https://tier.kyurl.com';
+const SHARE_TITLE = '10살 어려지는 홈케어 티어리스트';
+const SHARE_TEXT  = '내 홈케어 티어 매겨봐! — 9년치 노하우 17가지';
 
 /* 터치 디바이스 판별 (모바일·태블릿은 coarse pointer, 데스크탑은 fine) */
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -617,19 +619,28 @@ function showToast(msg){
 }
 
 async function sharePage(){
-  // text/title 빼고 url만 보내야 macOS Safari가 합쳐서 깨지지 않음
+  // 모바일·태블릿: 시스템 공유 시트 (카톡·메시지로 보낼 때 텍스트 + URL 카드 미리보기 형태)
   if(IS_TOUCH && navigator.share){
-    try{ await navigator.share({ url: SHARE_URL }); }
-    catch(_){ /* 사용자 취소 */ }
-  } else if(navigator.clipboard && navigator.clipboard.writeText){
     try{
-      await navigator.clipboard.writeText(SHARE_URL);
-      showToast('🔗 링크가 복사됐어요!');
+      await navigator.share({
+        title: SHARE_TITLE,
+        text:  SHARE_TEXT,
+        url:   SHARE_URL,
+      });
+    } catch(_){ /* 사용자 취소 */ }
+    return;
+  }
+  // 데스크탑: 텍스트 + 줄바꿈 + URL 한 번에 클립보드 복사 → 채팅창 붙여넣기용
+  const full = SHARE_TEXT + '\n' + SHARE_URL;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    try{
+      await navigator.clipboard.writeText(full);
+      showToast('🔗 복사됐어요! 채팅창에 붙여넣기 하세요');
     }catch(_){
-      prompt('아래 링크를 복사해주세요:', SHARE_URL);
+      prompt('아래 내용을 복사해주세요:', full);
     }
   } else {
-    prompt('아래 링크를 복사해주세요:', SHARE_URL);
+    prompt('아래 내용을 복사해주세요:', full);
   }
 }
 document.getElementById('shareBtn').addEventListener('click', sharePage);
