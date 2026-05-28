@@ -316,6 +316,12 @@ const IMG = {"moist": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA
 
 /* ═════════════════════════════════════════════ */
 
+/* ▼ 공유될 URL — 도메인 연결 후 본인 도메인으로. (.vercel.app으로 접속한 사람도 캐노니컬로 공유됨) */
+const SHARE_URL = 'https://tier.kyurl.com';
+
+/* 터치 디바이스 판별 (모바일·태블릿은 coarse pointer, 데스크탑은 fine) */
+const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
 const ITEMS = [
   {id:'moist',    label:'보습',            answer:'S'},
   {id:'spf',      label:'자외선 차단',      answer:'S'},
@@ -567,8 +573,9 @@ async function saveAsImage(){
     const filename = '내_홈케어_티어리스트.png';
     const file = new File([blob], filename, { type: 'image/png' });
 
-    // 모바일: Web Share API (사용자가 "이미지 저장" 선택 시 갤러리行)
-    if(navigator.canShare && navigator.canShare({ files: [file] })){
+    // 모바일/터치 디바이스: Web Share API → 갤러리 저장 선택 가능
+    // 데스크탑: 무조건 다운로드 (macOS Safari가 공유 시트 띄우는 거 차단)
+    if(IS_TOUCH && navigator.canShare && navigator.canShare({ files: [file] })){
       try{ await navigator.share({ files: [file], title: '내 홈케어 티어리스트' }); }
       catch(_){ /* 사용자 취소 — 무시 */ }
     } else {
@@ -610,24 +617,19 @@ function showToast(msg){
 }
 
 async function sharePage(){
-  const url = window.location.href;
-  const shareData = {
-    title: '10살 어려지는 홈케어 티어리스트',
-    text: '내 홈케어 티어 매겨봐! — 9년치 노하우 17가지',
-    url: url,
-  };
-  if(navigator.share){
-    try{ await navigator.share(shareData); }
+  // text/title 빼고 url만 보내야 macOS Safari가 합쳐서 깨지지 않음
+  if(IS_TOUCH && navigator.share){
+    try{ await navigator.share({ url: SHARE_URL }); }
     catch(_){ /* 사용자 취소 */ }
   } else if(navigator.clipboard && navigator.clipboard.writeText){
     try{
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(SHARE_URL);
       showToast('🔗 링크가 복사됐어요!');
     }catch(_){
-      prompt('아래 링크를 복사해주세요:', url);
+      prompt('아래 링크를 복사해주세요:', SHARE_URL);
     }
   } else {
-    prompt('아래 링크를 복사해주세요:', url);
+    prompt('아래 링크를 복사해주세요:', SHARE_URL);
   }
 }
 document.getElementById('shareBtn').addEventListener('click', sharePage);
