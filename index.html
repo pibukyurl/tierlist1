@@ -345,26 +345,39 @@ const ITEMS = [
 ];
 
 const TIERS = ['S','A','B','C','D'];
-const STORAGE_KEY = 'homecare-tierlist-v1';
+const ZONES = ['pool','S','A','B','C','D'];
+const STORAGE_KEY = 'homecare-tierlist-v2';
 const CTA_KEY     = 'homecare-cta-unlocked';
 
-/* ─── localStorage 저장/복원 (Vercel 배포 환경에서 동작) ─── */
+/* ─── localStorage 저장/복원 — zones 구조: { pool:[...], S:[...], ... } ─── */
+function freshZones(){
+  return { pool: ITEMS.map(i=>i.id), S:[], A:[], B:[], C:[], D:[] };
+}
 function loadState(){
   try{
     const raw = localStorage.getItem(STORAGE_KEY);
     if(!raw) return null;
     const data = JSON.parse(raw);
     if(!data || typeof data !== 'object') return null;
-    const p = {};
-    ITEMS.forEach(i=>{
-      const v = data[i.id];
-      p[i.id] = (v==='pool' || TIERS.includes(v)) ? v : 'pool';
+    const result = { pool:[], S:[], A:[], B:[], C:[], D:[] };
+    const seen = new Set();
+    const valid = new Set(ITEMS.map(i=>i.id));
+    ZONES.forEach(z=>{
+      if(Array.isArray(data[z])){
+        data[z].forEach(id=>{
+          if(valid.has(id) && !seen.has(id)){
+            result[z].push(id); seen.add(id);
+          }
+        });
+      }
     });
-    return p;
+    // 누락된 아이템은 pool 끝에
+    ITEMS.forEach(i=>{ if(!seen.has(i.id)) result.pool.push(i.id); });
+    return result;
   }catch(_){ return null; }
 }
 function saveState(){
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(place)); }catch(_){}
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(zones)); }catch(_){}
 }
 function isCtaUnlocked(){
   try{ return localStorage.getItem(CTA_KEY) === '1'; }catch(_){ return false; }
@@ -380,9 +393,21 @@ function lockCta(){
   document.body.classList.remove('cta-on');
 }
 
-let place = loadState() || (() => {
-  const p = {}; ITEMS.forEach(i=> p[i.id]='pool'); return p;
-})();
+/* 헬퍼: 아이템이 현재 어느 zone에 있는지 */
+function findZone(id){
+  for(const z of ZONES){ if(zones[z].includes(id)) return z; }
+  return null;
+}
+/* 헬퍼: 아이템을 어느 zone에서 제거 */
+function removeFromZone(id){
+  for(const z of ZONES){
+    const i = zones[z].indexOf(id);
+    if(i >= 0){ zones[z].splice(i,1); return z; }
+  }
+  return null;
+}
+
+let zones = loadState() || freshZones();
 let sel = null;
 
 const board = document.getElementById('board');
@@ -418,21 +443,29 @@ function makeChip(item){
 function render(){
   document.querySelectorAll('.drop').forEach(d=>d.innerHTML='');
   pool.innerHTML='';
-  ITEMS.forEach(it=>{
-    const chip = makeChip(it);
-    if(place[it.id]==='pool') pool.appendChild(chip);
-    else document.querySelector(`.drop[data-t="${place[it.id]}"]`).appendChild(chip);
+  const byId = id => ITEMS.find(i=>i.id===id);
+  ZONES.forEach(z=>{
+    const container = (z==='pool') ? pool : document.querySelector(`.drop[data-t="${z}"]`);
+    zones[z].forEach(id=>{
+      const item = byId(id);
+      if(item) container.appendChild(makeChip(item));
+    });
   });
-  const left = ITEMS.filter(i=>place[i.id]==='pool').length;
+  const left = zones.pool.length;
   cnt.textContent = `${left} / 17`;
-  // 다 채우면 풀 영역 숨기고 저장 버튼만 노출 (메시지 중복 X)
   const filled = (left === 0);
   poolwrap.style.display = filled ? 'none' : '';
   saveBtn.classList.toggle('show', filled);
   saveState();
 }
 
-function moveTo(zone){ if(!sel) return; place[sel]=zone; sel=null; render(); }
+function moveTo(targetZone){
+  if(!sel) return;
+  removeFromZone(sel);
+  zones[targetZone].push(sel);   // 탭 모드: 끝에 추가
+  sel = null;
+  render();
+}
 
 function bindZone(el){
   const z = el.dataset.t;
@@ -442,7 +475,7 @@ document.querySelectorAll('.drop').forEach(bindZone);
 bindZone(pool);
 
 document.getElementById('reset').addEventListener('click', ()=>{
-  ITEMS.forEach(i=>place[i.id]='pool'); sel=null;
+  zones = freshZones(); sel=null;
   lockCta();
   render();
 });
@@ -495,14 +528,39 @@ window.addEventListener('pointermove', e=>{
   }
 });
 
+/* 마우스 위치 (x,y) 기준으로 zone 안 어느 인덱스에 삽입할지 계산 */
+function findInsertIndex(zoneEl, x, y, draggingId){
+  const chips = Array.from(zoneEl.querySelectorAll('.chip'))
+    .filter(c => c.dataset.id !== draggingId);
+  if(chips.length === 0) return 0;
+  // 가장 가까운 칩 찾기
+  let nearestIdx = 0, nearestDist = Infinity, nearestRect = null;
+  chips.forEach((c, i) => {
+    const r = c.getBoundingClientRect();
+    const cx = r.left + r.width/2;
+    const cy = r.top  + r.height/2;
+    const d  = Math.hypot(x-cx, y-cy);
+    if(d < nearestDist){ nearestDist = d; nearestIdx = i; nearestRect = r; }
+  });
+  // 가장 가까운 칩의 가로 중심보다 왼쪽이면 앞, 오른쪽이면 뒤
+  const cx = nearestRect.left + nearestRect.width/2;
+  return x < cx ? nearestIdx : nearestIdx + 1;
+}
+
 function endDrag(e){
   if(!drag) return;
   if(e && e.pointerId !== drag.pointerId) return;
 
   if(drag.didDrag){
     const t = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
-    const zone = t ? t.closest('.drop, .pool') : null;
-    if(zone){ place[drag.id] = zone.dataset.t; sel = null; }
+    const zoneEl = t ? t.closest('.drop, .pool') : null;
+    if(zoneEl){
+      const targetZ = zoneEl.dataset.t;
+      const insertIdx = findInsertIndex(zoneEl, e.clientX, e.clientY, drag.id);
+      removeFromZone(drag.id);
+      zones[targetZ].splice(insertIdx, 0, drag.id);
+      sel = null;
+    }
     if(drag.clone) drag.clone.remove();
     drag.chipEl.classList.remove('drag-origin');
     document.querySelectorAll('.drop, .pool').forEach(el=> el.classList.remove('hover'));
